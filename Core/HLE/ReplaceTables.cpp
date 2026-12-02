@@ -535,6 +535,10 @@ struct PacState {
 	PacVars locals;
 	PacArray array;
 
+	u32 parent_ctx_addr;
+	u32 group_id;
+	u32 script_label_table_addr;
+
 	const PacExecBlock& get_block(u32 index) const {
 		_assert_msg_(index < 3, "Invalid PAC block requested: %d", index);
 		return blocks[index];
@@ -948,6 +952,14 @@ static bool UpdatePacStats(MIPSState *mips, u32 ctx, u32 pac_block_ptr) {
 	top.file_size = pac_size;
 	top.instruction_name = name;
 	top.instruction_signature = MAKE_PAC_SIGNATURE(class_id, instr_id);
+
+	const u32 parent_ctx_addr = Memory::ReadUnchecked_U32(ctx + 0x4e0);
+	const u32 script_label_table_addr = Memory::ReadUnchecked_U32(ctx + 0x4e4);
+	const u32 group_id = Memory::ReadUnchecked_U32(ctx + 0x4fc);
+	pac_state.parent_ctx_addr = parent_ctx_addr;
+	pac_state.script_label_table_addr = script_label_table_addr;
+	pac_state.group_id = group_id;
+
 	////////////////////////////////////////////////////////////////////////////
 
 	return true;
