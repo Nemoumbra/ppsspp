@@ -464,6 +464,19 @@ static std::optional<std::string_view> FindPacFilename(u32 pac_addr, u32 size) {
 		}
 	}
 }
+static u32 LookupByteBackwards(u32 last, u32 first, u8 needle) {
+	if (last == 0 || last >= first) {
+		return 0;
+	}
+
+	for (; first >= last; --first) {
+		u8 value = Memory::ReadUnchecked_U8(first);
+		if (value == needle) {
+			return first;
+		}
+	}
+	return 0;
+}
 
 struct PacFlags {
 	u32 ptr;
@@ -499,6 +512,12 @@ struct PacPosition {
 	u16 get_instr_id() const {
 		return PAC_INSTR_ID(instruction_signature);
 	}
+};
+
+enum class PacInsturctionExecProgress {
+	Normal = 0,
+	Incomplete,
+	StartNotFound,
 };
 
 struct PacExecBlock {
@@ -538,6 +557,8 @@ struct PacState {
 	u32 parent_ctx_addr;
 	u32 group_id;
 	u32 script_label_table_addr;
+
+	PacInsturctionExecProgress instruction_exec_progress;
 
 	const PacExecBlock& get_block(u32 index) const {
 		_assert_msg_(index < 3, "Invalid PAC block requested: %d", index);
@@ -871,9 +892,27 @@ static bool UpdatePacStats(MIPSState *mips, u32 ctx, u32 pac_block_ptr) {
 	if (!Memory::IsValid4AlignedAddress(stack_top_ptr)) {
 		return false;
 	}
-	const auto [pac_start, pac_pc] = FetchPacPosition(stack_top_ptr);
-	if (!Memory::IsValid4AlignedAddress(pac_start) || !Memory::IsValid4AlignedAddress(pac_pc)) {
+	auto [pac_start, pac_pc] = FetchPacPosition(stack_top_ptr);
+	if (!Memory::IsValid4AlignedAddress(pac_start)) {
 		return false;
+	}
+
+	PacInsturctionExecProgress instruction_exec_progress;
+	if (Memory::ReadUnchecked_U8(pac_pc) == '%') {
+		instruction_exec_progress = PacInsturctionExecProgress::Normal;
+	}
+	else {
+		// Maybe we're revisiting an instruction that didn't finish executing?
+		u32 byte_ptr = LookupByteBackwards(pac_pc - 0x80, pac_pc - 1, '%');
+		if (byte_ptr != 0) {
+			instruction_exec_progress = PacInsturctionExecProgress::Incomplete;
+			// Correct the pc value
+			pac_pc = byte_ptr;
+		}
+		else {
+			// Well, this is awkward.
+			instruction_exec_progress = PacInsturctionExecProgress::StartNotFound;
+		}
 	}
 
 	const u32 pac_offset = pac_pc - pac_start;
@@ -959,6 +998,8 @@ static bool UpdatePacStats(MIPSState *mips, u32 ctx, u32 pac_block_ptr) {
 	pac_state.parent_ctx_addr = parent_ctx_addr;
 	pac_state.script_label_table_addr = script_label_table_addr;
 	pac_state.group_id = group_id;
+
+	pac_state.instruction_exec_progress = instruction_exec_progress;
 
 	////////////////////////////////////////////////////////////////////////////
 
